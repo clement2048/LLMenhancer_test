@@ -1,0 +1,22 @@
+# ===== 数据集（不要进 Git）=====
+dataset/
+
+# ===== PyTorch / GNN 中间数据 =====
+*.pt
+*.pth
+*.npz
+
+# ===== 原始压缩包 / 大 CSV =====
+*.zip
+*.tar
+*.tar.gz
+*.csv
+
+# ===== Python 缓存 =====
+__pycache__/
+*.pyc
+
+# ===== IDE / 系统文件 =====
+.vscode/
+.idea/
+.DS_Store
