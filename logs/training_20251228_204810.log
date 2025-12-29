@@ -1,0 +1,21 @@
+Using device: cuda
+Log file: ./logs\training_20251228_204810.log
+Loading DGraphFin dataset...
+Nodes: 3,700,550, Edges: 4,300,999
+Features: 17, Classes: 2
+Train mask: 857,899
+Valid mask: 183,862
+Test mask: 183,840
+
+=== LLM Enhanced GNN ===
+Enhancing 100 nodes with LLM...
+Epoch 010, Loss: 0.1260, Val Acc: 0.9873, Val AUC: 0.5700, Val F1: 0.4968, Val Recall: 0.5000
+Epoch 020, Loss: 0.0815, Val Acc: 0.9873, Val AUC: 0.6064, Val F1: 0.4968, Val Recall: 0.5000
+Epoch 030, Loss: 0.0759, Val Acc: 0.9873, Val AUC: 0.6899, Val F1: 0.4968, Val Recall: 0.5000
+Epoch 040, Loss: 0.0726, Val Acc: 0.9873, Val AUC: 0.6882, Val F1: 0.4968, Val Recall: 0.5000
+Epoch 050, Loss: 0.0714, Val Acc: 0.9873, Val AUC: 0.6926, Val F1: 0.4968, Val Recall: 0.5000
+Enhanced Test Acc: 0.9873, Test AUC: 0.5635, Test F1: 0.4968, Test Recall: 0.5000
+
+Saving results to ./logs\results_20251228_204810.xlsx...
+Results saved to ./logs\results_20251228_204810.xlsx
+Done!
