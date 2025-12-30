@@ -1,0 +1,86 @@
+Using device: cuda
+Log file: ./logs\training_20251229_185523.log
+Loading dataset: elliptic ...
+Nodes: 203,769, Edges: 234,355
+Features: 165, Classes: 2
+Train mask: 29,894
+Valid mask: N/A
+Test mask: 16,670
+Created val_mask from train: 2,989
+Final Train mask: 26,905
+Final Val mask: 2,989
+Final Test mask: 16,670
+
+=== LLM Enhanced GNN ===
+Enhancing 100 nodes with LLM...
+Checkpoint path: enhanced_best_elliptic_168d.pth
+Epoch 010, Loss: 0.0309
+  Train: 26,905 节点, 正确: 23,786, 错误: 3,119 (88.41%)
+  Val: 2,989 节点, 正确: 2,646, 错误: 343 (88.52%)
+  Val Metrics (全局 Acc + 欺诈类指标):
+    全局 Acc: 0.8852
+    欺诈类 Precision: 0.0000, Recall: 0.0000, F1: 0.0000
+    AUC: 0.9126
+  欺诈类详情: TP=0, FP=0, FN=343
+--------------------------------------------------------------------------------
+Epoch 020, Loss: 0.0146
+  Train: 26,905 节点, 正确: 23,786, 错误: 3,119 (88.41%)
+  Val: 2,989 节点, 正确: 2,646, 错误: 343 (88.52%)
+  Val Metrics (全局 Acc + 欺诈类指标):
+    全局 Acc: 0.8852
+    欺诈类 Precision: 0.0000, Recall: 0.0000, F1: 0.0000
+    AUC: 0.9488
+  欺诈类详情: TP=0, FP=0, FN=343
+--------------------------------------------------------------------------------
+Epoch 030, Loss: 0.0109
+  Train: 26,905 节点, 正确: 23,786, 错误: 3,119 (88.41%)
+  Val: 2,989 节点, 正确: 2,646, 错误: 343 (88.52%)
+  Val Metrics (全局 Acc + 欺诈类指标):
+    全局 Acc: 0.8852
+    欺诈类 Precision: 0.0000, Recall: 0.0000, F1: 0.0000
+    AUC: 0.9672
+  欺诈类详情: TP=0, FP=0, FN=343
+--------------------------------------------------------------------------------
+Epoch 040, Loss: 0.0091
+  Train: 26,905 节点, 正确: 23,786, 错误: 3,119 (88.41%)
+  Val: 2,989 节点, 正确: 2,646, 错误: 343 (88.52%)
+  Val Metrics (全局 Acc + 欺诈类指标):
+    全局 Acc: 0.8852
+    欺诈类 Precision: 0.0000, Recall: 0.0000, F1: 0.0000
+    AUC: 0.9758
+  欺诈类详情: TP=0, FP=0, FN=343
+--------------------------------------------------------------------------------
+Epoch 050, Loss: 0.0080
+  Train: 26,905 节点, 正确: 23,787, 错误: 3,118 (88.41%)
+  Val: 2,989 节点, 正确: 2,646, 错误: 343 (88.52%)
+  Val Metrics (全局 Acc + 欺诈类指标):
+    全局 Acc: 0.8852
+    欺诈类 Precision: 0.0000, Recall: 0.0000, F1: 0.0000
+    AUC: 0.9802
+  欺诈类详情: TP=0, FP=0, FN=343
+--------------------------------------------------------------------------------
+No checkpoint found at enhanced_best_elliptic_168d.pth, using current model weights.
+
+=== Final Test Results ===
+Test: 16,670 节点
+  全局正确预测: 15,587 (93.50%)
+  全局错误预测: 1,083 (6.50%)
+
+全局 Acc + 欺诈类指标:
+  全局 Acc: 0.9350
+  欺诈类 Precision: 0.0000
+  欺诈类 Recall: 0.0000
+  欺诈类 F1: 0.0000
+  AUC: 0.8616
+
+欺诈类详细统计:
+  真实欺诈节点: 1,083
+  True Positive (正确识别): 0
+  False Positive (误报): 0
+  False Negative (漏报): 1,083
+  Precision: 0.0000 (预测为欺诈中实际欺诈的比例)
+  Recall: 0.0000 (实际欺诈中被识别的比例)
+
+Saving results to ./logs\results_20251229_185523.xlsx...
+Results saved to ./logs\results_20251229_185523.xlsx
+Done!

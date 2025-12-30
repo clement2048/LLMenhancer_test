@@ -199,7 +199,7 @@ def evaluate_model(model, data, test_mask, label_mapping=None):
         out = out[test_mask]
         test_labels = data.y[test_mask]
 
-        # 过滤掉标签为2的节点
+        # 过滤掉标签为2的节点(unknown)
         valid_test_mask = test_labels != 2
         if valid_test_mask.sum() == 0:
             return None, None, None, None

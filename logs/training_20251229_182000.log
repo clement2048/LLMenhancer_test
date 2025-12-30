@@ -1,0 +1,11 @@
+Using device: cuda
+Log file: ./logs\training_20251229_182000.log
+Loading dataset: elliptic ...
+Nodes: 203,769, Edges: 234,355
+Features: 165, Classes: 2
+Train mask: 29,894
+Valid mask: N/A
+Test mask: 16,670
+
+=== LLM Enhanced GNN ===
+Enhancing 100 nodes with LLM...

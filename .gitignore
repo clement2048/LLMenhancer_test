@@ -20,3 +20,7 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+
+# ===== 配置文件(防止密钥泄露) =====
+config.py

@@ -1,0 +1,6 @@
+Using device: cuda
+Log file: ./logs\training_20251229_162812.log
+Loading dataset: elliptic ...
+Nodes: 203,769, Edges: 234,355
+Features: 165, Classes: 2
+Train mask: 29,894
