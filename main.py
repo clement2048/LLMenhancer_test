@@ -1,6 +1,5 @@
 """
 主程序 - LLM 增强的图神经网络欺诈检测
-使用模块化设计，各功能分离到独立文件
 """
 import os
 import torch
@@ -30,6 +29,7 @@ def main():
     write_log = create_log_function(LOG_FILE)
     write_log(f"Using device: {DEVICE}")
     write_log(f"Log file: {LOG_FILE}")
+    write_log(f"Using LLM model: {LLM_MODEL}, GNN model: GraphSAGE(3-layer), Dataset: {DATASET_NAME}")
     
     # ============ 加载数据集 ============
     write_log(f"Loading dataset: {DATASET_NAME} ...")
@@ -169,8 +169,10 @@ def main():
     
     # 选择测试掩码
     final_test_mask = getattr(data_enhanced, 'test_mask', None)
+    # 原始数据集没有测试掩码时，使用验证掩码
     if final_test_mask is None:
         final_test_mask = getattr(data_enhanced, 'val_mask', None)
+    # 如果仍然没有掩码，则使用所有节点（过滤未知类）
     if final_test_mask is None:
         all_mask = torch.ones(data_enhanced.num_nodes, dtype=torch.bool, device=DEVICE)
         if FILTER_UNKNOWN_LABEL:

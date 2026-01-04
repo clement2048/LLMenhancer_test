@@ -1,5 +1,7 @@
 # ===== 数据集（不要进 Git）=====
 dataset/
+logs/
+
 
 # ===== PyTorch / GNN 中间数据 =====
 *.pt
@@ -24,3 +26,4 @@ __pycache__/
 
 # ===== 配置文件(防止密钥泄露) =====
 config.py
+enhanced_best.pth
