@@ -3,6 +3,9 @@
 """
 import os
 import torch
+import torch.serialization
+from torch_geometric.data.data import DataEdgeAttr
+torch.serialization.add_safe_globals([DataEdgeAttr])
 
 # 修复 torch.load 的 weights_only 问题
 _original_load = torch.load
@@ -16,7 +19,7 @@ from config import *
 
 # 导入各功能模块
 from dataset_utils import load_dataset, ensure_masks, log_dataset_info
-from models import GNNModel
+from models import GNNModel, RPRL_Substitution_Lite
 from llm_enhancer import create_llm_client, enhance_dataset_with_llm
 from train_eval import train_epoch, evaluate
 from utils import (create_log_function, save_results_to_excel, 
@@ -25,19 +28,16 @@ from utils import (create_log_function, save_results_to_excel,
 
 def main():
     """主流程"""
-    # ============ 初始化日志 ============
-    write_log = create_log_function(LOG_FILE)
-    write_log(f"Using device: {DEVICE}")
-    write_log(f"Log file: {LOG_FILE}")
-    write_log(f"Using LLM model: {LLM_MODEL}, GNN model: GraphSAGE(3-layer), Dataset: {DATASET_NAME}")
+    print(f"Using device: {DEVICE}")
+    
+    model_name = "GraphSAGE"
+    enhancement_info = "WITHOUT LLM Enhancement" if not USE_LLM_ENHANCEMENT else "WITH LLM Enhancement"
+    print(f"GNN model: {model_name}, Dataset: {DATASET_NAME}, {enhancement_info}")
     
     # ============ 加载数据集 ============
-    write_log(f"Loading dataset: {DATASET_NAME} ...")
+    print(f"Loading dataset: {DATASET_NAME} ...")
     dataset = load_dataset(DATASET_NAME, DATASET_ROOTS)
     data = dataset[0].to(DEVICE)
-    
-    # 记录数据集信息
-    log_dataset_info(data, dataset, write_log)
     
     # ============ 确保掩码存在 ============
     data = ensure_masks(
@@ -46,86 +46,74 @@ def main():
         device=DEVICE,
         val_ratio=SPLIT_VAL_RATIO,
         seed=SPLIT_SEED,
-        filter_unknown=FILTER_UNKNOWN_LABEL,
-        unknown_class=UNKNOWN_CLASS,
-        log_fn=write_log
+        log_fn=print
     )
     
-    write_log(f"Final Train mask: {int(data.train_mask.sum().item()):,}")
-    write_log(f"Final Val mask: {int(getattr(data, 'val_mask', torch.zeros(data.num_nodes, dtype=torch.bool)).sum().item()):,}")
-    write_log(f"Final Test mask: {int(getattr(data, 'test_mask', torch.zeros(data.num_nodes, dtype=torch.bool)).sum().item()):,}")
+    print(f"Final Train mask: {int(data.train_mask.sum().item()):,}")
     
-    # ============ LLM 增强 ============
-    write_log("\n=== LLM Enhanced GNN ===")
-    client = create_llm_client(OPENAI_API_KEY, OPENAI_BASE_URL)
-    
-    enhanced_x, enhanced_indices = enhance_dataset_with_llm(
-        data, 
-        client, 
-        model=LLM_MODEL,
-        num_samples=ENHANCE_SAMPLES,
-        device=DEVICE,
-        log_fn=write_log
-    )
-    
-    # 创建增强后的数据副本
-    data_enhanced = data.clone()
-    data_enhanced.x = enhanced_x
-    data_enhanced.train_mask = data.train_mask.clone()
-    data_enhanced.val_mask = getattr(data, 'val_mask', None)
-    data_enhanced.test_mask = getattr(data, 'test_mask', None)
+    # ============ 数据准备 (是否使用 LLM 增强) ============
+    print("\n=== Using Original Data (No LLM Enhancement) ===")
+    data_train = data.clone()
+    input_features = data.num_features
     
     # ============ 构建模型 ============
-    model_enhanced = GNNModel(
-        in_channels=enhanced_x.shape[1],
-        hidden_channels=HIDDEN_CHANNELS,
-        out_channels=dataset.num_classes,
-        dropout=DROPOUT
-    ).to(DEVICE)
+    if USE_LLM_ENHANCEMENT:
+        # 使用 GraphSAGE
+        model = GNNModel(
+            in_channels=input_features,
+            hidden_channels=HIDDEN_CHANNELS,
+            out_channels=dataset.num_classes,
+            dropout=DROPOUT
+        ).to(DEVICE)
+        checkpoint_path = f"enhanced_best_{DATASET_NAME}_{input_features}d.pth"
+    else:
+        # 使用 RPRL 模型
+        model = RPRL_Substitution_Lite(
+            num_features=input_features,
+            hidden_dim=HIDDEN_CHANNELS,
+            num_classes=dataset.num_classes
+        ).to(DEVICE)
+        checkpoint_path = f"rprl_best_{DATASET_NAME}.pth"
     
-    optimizer = torch.optim.Adam(model_enhanced.parameters(), lr=LR)
-    checkpoint_path = f"enhanced_best_{DATASET_NAME}_{enhanced_x.shape[1]}d.pth"
-    write_log(f"Checkpoint path: {checkpoint_path}")
+    optimizer = torch.optim.Adam(model.parameters(), lr=LR)
     
     # ============ 训练循环 ============
     train_history = []
     best_val_metric = -1.0
     best_val_f1 = 0
     best_epoch = 0
-    no_improve = 0
+    
+    # 引入新工具
+    from utils import print_epoch_progress, save_results_to_excel
     
     for epoch in range(1, EPOCHS + 1):
         train_result = train_epoch(
-            model_enhanced, 
-            data_enhanced, 
+            model, 
+            data_train, 
             optimizer,
             device=DEVICE,
             use_focal_loss=USE_FOCAL_LOSS,
             use_class_weight=USE_CLASS_WEIGHT,
             focal_alpha=FOCAL_ALPHA,
-            focal_gamma=FOCAL_GAMMA,
-            filter_unknown=FILTER_UNKNOWN_LABEL,
-            unknown_class=UNKNOWN_CLASS
+            focal_gamma=FOCAL_GAMMA
         )
         
         if epoch % EVAL_EVERY == 0:
             # 选择验证掩码
-            current_val_mask = getattr(data_enhanced, 'val_mask', None)
+            current_val_mask = getattr(data_train, 'val_mask', None)
             if current_val_mask is None:
-                current_val_mask = getattr(data_enhanced, 'test_mask', None)
+                current_val_mask = getattr(data_train, 'test_mask', None)
             if current_val_mask is None:
-                current_val_mask = data_enhanced.train_mask
+                current_val_mask = data_train.train_mask
             
             val_metrics = evaluate(
-                model_enhanced, 
-                data_enhanced, 
-                current_val_mask,
-                filter_unknown=FILTER_UNKNOWN_LABEL,
-                unknown_class=UNKNOWN_CLASS
+                model, 
+                data_train, 
+                current_val_mask
             )
             
-            # 记录日志
-            log_training_metrics(epoch, train_result, val_metrics, write_log)
+            # 使用更简洁的进度打印
+            print_epoch_progress(epoch, EPOCHS, train_result, val_metrics)
             
             # 保存训练历史
             train_history.append({
@@ -133,15 +121,9 @@ def main():
                 'Loss': train_result['loss'],
                 'Train_Total': train_result['total'],
                 'Train_Correct': train_result['correct'],
-                'Train_Wrong': train_result['wrong'],
-                'Val_Total': val_metrics['total'],
-                'Val_Correct': val_metrics['correct'],
-                'Val_Wrong': val_metrics['wrong'],
                 'Val_Acc': val_metrics['acc'],
-                'Val_Precision': val_metrics['precision'],
-                'Val_Recall': val_metrics['recall'],
-                'Val_F1': val_metrics['f1'],
                 'Val_AUC': val_metrics['auc'],
+                'Val_F1': val_metrics['f1']
             })
             
             # 检查是否为最佳模型
@@ -150,60 +132,25 @@ def main():
                 best_val_metric = current_metric
                 best_val_f1 = val_metrics['f1']
                 best_epoch = epoch
-                no_improve = 0
-                torch.save(model_enhanced.state_dict(), checkpoint_path)
-                write_log(f"[Best @ Epoch {epoch}] {MONITOR_METRIC}={current_metric:.4f} (checkpoint saved)")
-            else:
-                no_improve += 1
-            
-            # 早停检查
-            if EARLY_STOP and EARLY_STOP_PATIENCE > 0 and no_improve >= EARLY_STOP_PATIENCE:
-                write_log(f"Early stopping at epoch {epoch} (no improvement in {no_improve} evals)")
-                break
+                torch.save(model.state_dict(), checkpoint_path)
+
+    print("\nTraining Finished!")
     
-    # ============ 加载最佳模型并测试 ============
+    # ============ 最终测试 ============
     if os.path.exists(checkpoint_path):
-        model_enhanced.load_state_dict(torch.load(checkpoint_path))
-    else:
-        write_log(f"No checkpoint found at {checkpoint_path}, using current model weights.")
+        model.load_state_dict(torch.load(checkpoint_path))
+        print(f"Loaded best model from {checkpoint_path}")
     
-    # 选择测试掩码
-    final_test_mask = getattr(data_enhanced, 'test_mask', None)
-    # 原始数据集没有测试掩码时，使用验证掩码
-    if final_test_mask is None:
-        final_test_mask = getattr(data_enhanced, 'val_mask', None)
-    # 如果仍然没有掩码，则使用所有节点（过滤未知类）
-    if final_test_mask is None:
-        all_mask = torch.ones(data_enhanced.num_nodes, dtype=torch.bool, device=DEVICE)
-        if FILTER_UNKNOWN_LABEL:
-            all_mask[data_enhanced.y == UNKNOWN_CLASS] = False
-        final_test_mask = all_mask
+    # 测试集评估
+    final_mask = getattr(data, 'test_mask', torch.zeros(data.num_nodes, dtype=torch.bool))
+    test_metrics = evaluate(model, data_train, final_mask)
     
-    test_metrics = evaluate(
-        model_enhanced, 
-        data_enhanced, 
-        final_test_mask,
-        filter_unknown=FILTER_UNKNOWN_LABEL,
-        unknown_class=UNKNOWN_CLASS
-    )
+    print(f"\n=== Final Test Results (Best Epoch {best_epoch}) ===")
+    print(f"Test Acc: {test_metrics['acc']:.4f}, AUC: {test_metrics['auc']:.4f}, F1: {test_metrics['f1']:.4f}")
     
-    # ============ 记录测试结果 ============
-    log_test_results(test_metrics, best_epoch, best_val_metric, best_val_f1, MONITOR_METRIC, write_log)
-    
-    # ============ 保存结果到 Excel ============
-    write_log(f"\nSaving results to {EXCEL_FILE}...")
-    save_results_to_excel(
-        EXCEL_FILE, 
-        train_history, 
-        test_metrics,
-        best_epoch,
-        best_val_metric,
-        best_val_f1,
-        MONITOR_METRIC
-    )
-    write_log(f"Results saved to {EXCEL_FILE}")
-    write_log("Done!")
-
-
+    # 保存结果到Excel
+    excel_path = f"experiment_results/results_{DATASET_NAME}_{model_name}.xlsx"
+    best_info = {'model_name': model_name, 'epoch': best_epoch, 'val_score': best_val_metric}
+    save_results_to_excel(excel_path, train_history, test_metrics, best_info)
 if __name__ == "__main__":
     main()

@@ -1,55 +1,47 @@
-"""
-训练和评估模块
-"""
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import f1_score, roc_auc_score, accuracy_score, recall_score, precision_score
 import numpy as np
 from models import FocalLoss
+from utils import get_edge_attr
 
 
+def _count_labels(labels: torch.Tensor):
+    """统计二分类标签数量，返回(正常, 异常)。"""
+    counts = torch.bincount(labels, minlength=2)
+    normal = int(counts[0].item()) if counts.numel() > 0 else 0
+    abnormal = int(counts[1].item()) if counts.numel() > 1 else 0
+    return normal, abnormal
+
+
+# 训练epoch
 def train_epoch(model, data, optimizer, device,
                 use_focal_loss=False, use_class_weight=False,
-                focal_alpha=0.25, focal_gamma=2.0,
-                filter_unknown=True, unknown_class=2):
-    """
-    训练一个 epoch
-    
-    Args:
-        model: GNN 模型
-        data: PyG Data 对象
-        optimizer: 优化器
-        device: torch 设备
-        use_focal_loss: 是否使用 Focal Loss
-        use_class_weight: 是否使用类别权重
-        focal_alpha: Focal Loss alpha 参数
-        focal_gamma: Focal Loss gamma 参数
-        filter_unknown: 是否过滤未知类
-        unknown_class: 未知类标签
-    
-    Returns:
-        dict: 训练统计信息 (loss, total, correct, wrong)
-    """
+                focal_alpha=0.25, focal_gamma=2.0):
     model.train()
     optimizer.zero_grad()
-    out = model(data.x, data.edge_index)
-    
-    # 过滤未知类
-    full_train_y = data.y[data.train_mask]
-    if filter_unknown:
-        valid_train_mask = full_train_y != unknown_class
-        train_y = full_train_y[valid_train_mask]
-        out_train = out[data.train_mask][valid_train_mask]
+    edge_attr = get_edge_attr(data)
+    out = model(data.x.double(), data.edge_index, edge_attr)
+    train_idx = getattr(data, 'train_mask', None)
+    if train_idx is None:
+        train_idx = torch.arange(data.num_nodes, device=device)
     else:
-        train_y = full_train_y
-        out_train = out[data.train_mask]
-    
+        train_idx = train_idx.to(device)
+    train_y = data.y[train_idx]
+    out_train = out[train_idx]
+
+    # 记录训练集标签分布
+    class_counts = torch.bincount(train_y, minlength=max(2, out.shape[1]))
+    train_normal = int(class_counts[0].item()) if class_counts.numel() > 0 else 0
+    train_abnormal = int(class_counts[1].item()) if class_counts.numel() > 1 else 0
+
     # 计算类别权重
     class_weights = None
     if use_class_weight and not use_focal_loss:
-        class_counts = torch.bincount(train_y)
-        class_weights = torch.sqrt(1.0 / class_counts.float())
-        class_weights = class_weights / class_weights.sum() * len(class_counts)
+        safe_counts = class_counts.clone()
+        safe_counts[safe_counts == 0] = 1
+        class_weights = torch.sqrt(1.0 / safe_counts.float())
+        class_weights = class_weights / class_weights.sum() * len(safe_counts)
         class_weights = class_weights.to(device)
     
     # 选择损失函数
@@ -75,31 +67,31 @@ def train_epoch(model, data, optimizer, device,
         'loss': loss.item(),
         'total': total,
         'correct': correct,
-        'wrong': total - correct
+        'wrong': total - correct,
+        'label_normal': train_normal,
+        'label_abnormal': train_abnormal,
+        'class_counts': class_counts.cpu().tolist(),
     }
 
 
+
+# 评估模型性能
 @torch.no_grad()
-def evaluate(model, data, mask, filter_unknown=True, unknown_class=2):
-    """
-    评估模型性能
-    
-    Args:
-        model: GNN 模型
-        data: PyG Data 对象
-        mask: 评估掩码
-        filter_unknown: 是否过滤未知类
-        unknown_class: 未知类标签
-    
-    Returns:
-        dict: 评估指标字典
-    """
+def evaluate_elliptic(model, data, mask, filter_unknown=True, unknown_class=2):
     model.eval()
-    out_log_prob = model(data.x, data.edge_index)
+    # 获取边属性
+    edge_attr = getattr(data, 'edge_attr', None)
+    if edge_attr is not None:
+        edge_attr = edge_attr.to(dtype=data.x.dtype, device=data.x.device)
+    out_log_prob = model(data.x, data.edge_index, edge_attr)
     out_prob = torch.exp(out_log_prob)
+    if mask is None:
+        idx = torch.arange(data.num_nodes, device=data.x.device)
+    else:
+        idx = mask.to(data.x.device)
     
     # 过滤未知类
-    eval_labels = data.y[mask]
+    eval_labels = data.y[idx]
     if filter_unknown:
         valid_mask_local = eval_labels != unknown_class
     else:
@@ -107,13 +99,16 @@ def evaluate(model, data, mask, filter_unknown=True, unknown_class=2):
     
     num_classes = out_prob.shape[1]
     if num_classes == 2:
-        y_score = out_prob[:, 1][mask][valid_mask_local].cpu().numpy()
+        y_score = out_prob[idx, 1][valid_mask_local].cpu().numpy()
     else:
-        y_score = out_prob[mask][valid_mask_local].cpu().numpy()
+        y_score = out_prob[idx][valid_mask_local].cpu().numpy()
     
-    pred = out_log_prob[mask].argmax(dim=1)[valid_mask_local]
+    pred = out_log_prob[idx].argmax(dim=1)[valid_mask_local]
     y_true = eval_labels[valid_mask_local].cpu().numpy()
     y_pred = pred.cpu().numpy()
+
+    # 记录验证/测试集真实标签分布
+    val_normal, val_abnormal = _count_labels(torch.as_tensor(y_true))
     
     # 计算指标
     global_acc = accuracy_score(y_true, y_pred)
@@ -181,4 +176,91 @@ def evaluate(model, data, mask, filter_unknown=True, unknown_class=2):
         'pred_normal': int(pred_normal_count),
         'pred_fraud': int(pred_fraud_count),
         'class_stats': class_stats,
+        'label_normal': val_normal,
+        'label_abnormal': val_abnormal,
+    }
+
+# 针对多类别 Dgraph 数据的评估函数
+def evaluate_dgraph(model, data, mask):
+    model.eval()
+    # 获取边属性
+    edge_attr = getattr(data, 'edge_attr', None)
+    if edge_attr is not None:
+        edge_attr = edge_attr.to(dtype=data.x.dtype, device=data.x.device)
+    out_log_prob = model(data.x, data.edge_index, edge_attr)
+    out_prob = torch.exp(out_log_prob)
+
+    idx = mask.to(data.x.device)
+
+    if idx.numel() == 0:
+        print("接收到空节点")
+
+    logits_sel = out_log_prob[idx]
+    prob_sel = out_prob[idx]
+    labels_sel = data.y[idx]
+
+    num_classes = prob_sel.shape[1]
+    pred = logits_sel.argmax(dim=1)
+
+    y_true = labels_sel.cpu().numpy()
+    y_pred = pred.cpu().numpy()
+
+    # AUC（多分类使用 OVR 宏平均）
+    try:
+        if num_classes == 2:
+            y_score = prob_sel[:, 1].cpu().numpy()
+            auc = roc_auc_score(y_true, y_score)
+        else:
+            y_score = prob_sel.detach().cpu().numpy()
+            auc = roc_auc_score(y_true, y_score, multi_class='ovr', average='macro')
+    except ValueError:
+        auc = float('nan')
+
+    acc = accuracy_score(y_true, y_pred)
+    # 针对违法/欺诈类（标签=1）的一对多指标
+    y_true_illegal = (y_true == 1).astype(int)
+    y_pred_illegal = (y_pred == 1).astype(int)
+    precision_illegal = precision_score(y_true_illegal, y_pred_illegal, pos_label=1, zero_division=0)
+    recall_illegal = recall_score(y_true_illegal, y_pred_illegal, pos_label=1, zero_division=0)
+    f1_illegal = f1_score(y_true_illegal, y_pred_illegal, pos_label=1, zero_division=0)
+
+    # 每类统计
+    class_stats = {}
+    uniq = np.unique(y_true)
+    for cls in uniq:
+        cls_mask = (y_true == cls)
+        cls_total = int(cls_mask.sum())
+        cls_correct = int(((y_pred == y_true) & cls_mask).sum())
+        class_stats[int(cls)] = {
+            'total': cls_total,
+            'correct': cls_correct,
+            'wrong': cls_total - cls_correct,
+        }
+
+    pred_counts = {}
+    uniq_pred, cnt_pred = np.unique(y_pred, return_counts=True)
+    for u, c in zip(uniq_pred.tolist(), cnt_pred.tolist()):
+        pred_counts[int(u)] = int(c)
+
+    label_counts = {}
+    uniq_lbl, cnt_lbl = np.unique(y_true, return_counts=True)
+    for u, c in zip(uniq_lbl.tolist(), cnt_lbl.tolist()):
+        label_counts[int(u)] = int(c)
+
+    total = len(y_true)
+    correct = int((y_pred == y_true).sum())
+    wrong = total - correct
+
+    return {
+        'acc': acc,
+        'precision_illegal': precision_illegal,
+        'recall_illegal': recall_illegal,
+        'f1_illegal': f1_illegal,
+        'auc': auc,
+        'total': total,
+        'correct': correct,
+        'wrong': wrong,
+        'pred_counts': pred_counts,
+        'class_stats': class_stats,
+        'label_counts': label_counts,
     }

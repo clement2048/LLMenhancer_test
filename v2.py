@@ -82,6 +82,7 @@ def train_lite_version():
 
     # 加载数据
     try:
+        # dataset = EllipticBitcoinDataset(root='./dataset/EllipticBitcoin')
         dataset = EllipticBitcoinDataset(root='./dataset/EllipticBitcoin')
     except Exception as e:
         print("Error loading dataset.")

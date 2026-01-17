@@ -1,0 +1,15 @@
+{
+    "timestamp": "20260110_163907",
+    "test_accuracy": 0.5026114266688532,
+    "test_precision": 0.41283237513504295,
+    "test_recall": 0.5026114266688532,
+    "test_f1": 0.35785837864978,
+    "val_accuracy": 0.5038612341040893,
+    "model_config": {
+        "num_features": 17,
+        "hidden_dim": 64,
+        "num_classes": 5,
+        "num_nodes": 4024623,
+        "num_edges": 4927620
+    }
+}

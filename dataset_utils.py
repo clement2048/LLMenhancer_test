@@ -1,26 +1,32 @@
-"""
-数据集处理模块 - 加载数据集、创建掩码、数据增强
-"""
 import torch
+import os
 import numpy as np
 from torch_geometric.datasets import DGraphFin, EllipticBitcoinDataset
 from typing import Tuple
+from torch_geometric.data import Data
 
+
+
+# 加载npz文件函数
+def load_npz(path: str):
+    if not os.path.exists(path):
+        raise FileNotFoundError(f'NPZ 文件不存在: {path}')
+    try:
+        npz = np.load(path, allow_pickle=False)
+    except(ValueError, TypeError) as e:
+        print(f"警告: 文件可能包含对象数组或需要 pickle，改用 allow_pickle=True 加载。原因: {e}")
+        npz = np.load(path, allow_pickle=True)
+    print(f"成功加载 {path}")
+    print(f"文件包含的键: {list(npz.files)}")
+    return npz
+
+
+
+# 加载指定的图数据集Returns:dataset: PyG 数据集对象  
 def load_dataset(dataset_name: str, dataset_roots: dict):
-    """
-    加载指定的图数据集
-    
-    Args:
-        dataset_name: 数据集名称 ('dgraphfin' 或 'elliptic')
-        dataset_roots: 数据集根目录字典
-    
-    Returns:
-        dataset: PyG 数据集对象
-    """
     name = dataset_name.lower()
     if name not in dataset_roots:
         raise ValueError(f"Unknown dataset {dataset_name}, choose from {list(dataset_roots.keys())}")
-    
     root = dataset_roots[name]
     if name == 'dgraphfin':
         ds = DGraphFin(root=root)
@@ -32,6 +38,8 @@ def load_dataset(dataset_name: str, dataset_roots: dict):
     return ds
 
 
+
+# 确保数据上存在 train/val/test 掩码,Returns:data: 添加了掩码的 Data 对象
 def ensure_masks(data, 
                  dataset_name: str,
                  device,
@@ -40,22 +48,7 @@ def ensure_masks(data,
                  filter_unknown: bool = True,
                  unknown_class: int = 2,
                  log_fn=None) -> torch.Tensor:
-    """
-    确保数据上存在 train/val/test 掩码
-    
-    Args:
-        data: PyG Data 对象
-        dataset_name: 数据集名称
-        device: torch 设备
-        val_ratio: 验证集比例
-        seed: 随机种子
-        filter_unknown: 是否过滤未知类
-        unknown_class: 未知类标签值
-        log_fn: 日志函数
-    
-    Returns:
-        data: 添加了掩码的 Data 对象
-    """
+
     gen = np.random.default_rng(seed)
     
     def log(msg):
@@ -150,11 +143,6 @@ def ensure_masks(data,
 def log_dataset_info(data, dataset, log_fn=None):
     """
     记录数据集基本信息
-    
-    Args:
-        data: PyG Data 对象
-        dataset: PyG Dataset 对象
-        log_fn: 日志函数
     """
     def log(msg):
         if log_fn:
@@ -177,3 +165,134 @@ def log_dataset_info(data, dataset, log_fn=None):
         log(f"Test mask: {test_mask.sum().item():,}")
     else:
         log("Test mask: N/A")
+
+
+
+
+# ============ 加载已划分的数据集 ============
+def load_npz_as_pyg(path: str, device):
+    npz = np.load(path, allow_pickle=False)
+    # 使用 float64 以保持高精度
+    x = torch.tensor(npz['x'], dtype=torch.double, device=device)
+    edge_index = torch.tensor(npz['edge_index'], dtype=torch.long, device=device)
+    if edge_index.dim() != 2 or edge_index.shape[0] != 2:
+        edge_index = edge_index.t().contiguous()
+    y = torch.tensor(npz['y'], dtype=torch.long, device=device)
+    if y.dim() > 1:
+        y = y.view(-1)
+    data = Data(x=x, edge_index=edge_index, y=y)
+
+    # 附加边属性：优先使用 edge_attr，如果不存在则使用 edge_type 与 edge_timestamp
+    if 'edge_attr' in npz.files:
+        ea = npz['edge_attr']
+        edge_attr = torch.tensor(ea, dtype=torch.double, device=device)
+        if edge_attr.dim() == 1:
+            edge_attr = edge_attr.view(-1, 1)
+        data.edge_attr = edge_attr
+    else:
+        # 如果没有 edge_attr，则分别加载 edge_type 与 edge_timestamp
+        if 'edge_type' in npz.files:
+            et = npz['edge_type']
+            edge_type = torch.tensor(et, dtype=torch.long, device=device)
+            if edge_type.dim() == 1:
+                edge_type = edge_type.view(-1, 1)
+            elif edge_type.dim() == 2 and edge_type.shape[1] == 1:
+                edge_type = edge_type.contiguous()
+            data.edge_type = edge_type
+        if 'edge_timestamp' in npz.files:
+            ts = npz['edge_timestamp']
+            edge_timestamp = torch.tensor(ts, dtype=torch.long, device=device)
+            if edge_timestamp.dim() == 1:
+                edge_timestamp = edge_timestamp.view(-1, 1)
+            elif edge_timestamp.dim() == 2 and edge_timestamp.shape[1] == 1:
+                edge_timestamp = edge_timestamp.contiguous()
+            data.edge_timestamp = edge_timestamp
+
+    # 加载掩码
+    for key in ['train_mask', 'val_mask', 'test_mask']:
+        if key in npz.files:
+            raw = npz[key]
+            idx = torch.tensor(raw, dtype=torch.long, device=device).view(-1)
+            setattr(data, key, idx)
+    return data
+
+
+
+# 参考了统计npz信息的方法，这里写一个统计data信息的函数
+def analyze_pyg_data(data):
+    # 基本信息
+    print(f"\n数据概览：")
+    print(f"  节点数: {data.num_nodes:,}")
+    print(f"  边数: {data.num_edges:,}")
+    print(f"  特征维度: {data.num_features}")
+
+    print(f"\n【x】")
+    print(f"  形状: {tuple(data.x.shape)}")
+    print(f"  数据类型: {data.x.dtype}")
+
+    y = data.y
+    if y.dim() > 1:
+        y = y.view(-1)
+    print(f"\n【y】")
+    print(f"  形状: {tuple(y.shape)}")
+    print(f"  数据类型: {y.dtype}")
+    uniq, cnt = torch.unique(y, return_counts=True)
+    print(f"  类别数: {int(uniq.numel())}")
+    print(f"  标签分布:")
+    total_y = y.numel()
+    for u, c in zip(uniq.tolist(), cnt.tolist()):
+        pct = c / total_y * 100
+        print(f"    类别 {int(u)}: {c:,} 个 ({pct:.2f}%)")
+
+    # edge_index
+    print(f"\n【edge_index】")
+    ei = data.edge_index
+    print(f"  形状: {tuple(ei.shape)}")
+    print(f"  数据类型: {ei.dtype}")
+    if ei.dim() == 2 and ei.shape[0] == 2:
+        print(f"  边数: {ei.shape[1]:,}")
+    else:
+        print("  说明: 非标准形状，期望 (2, E)")
+
+    # 边属性
+    if hasattr(data, 'edge_type'):
+        et = data.edge_type
+        print(f"\n【edge_type】")
+        print(f"  形状: {tuple(et.shape)}")
+        print(f"  数据类型: {et.dtype}")
+    if hasattr(data, 'edge_timestamp'):
+        ts = data.edge_timestamp
+        if ts is not None:
+            print(f"\n【edge_timestamp】")
+            print(f"  形状: {tuple(ts.shape)}")
+            print(f"  数据类型: {ts.dtype}")
+    if hasattr(data, 'edge_attr'):
+        ts = data.edge_attr
+        if ts is not None:
+            print(f"\n【edge_attr】")
+            print(f"  形状: {tuple(ts.shape)}")
+            print(f"  数据类型: {ts.dtype}")
+
+    # 掩码（索引列表）
+    def report_split(idx_tensor, name):
+        print(f"\n【{name}】")
+        if idx_tensor is None:
+            print("  说明: 不存在")
+            return
+        if isinstance(idx_tensor, torch.Tensor) and idx_tensor.dtype == torch.bool:
+            idx_list = torch.nonzero(idx_tensor, as_tuple=False).view(-1)
+            print(f"  类型: 布尔掩码 (True 数量: {idx_list.numel():,})")
+        else:
+            idx_list = idx_tensor.view(-1)
+            print(f"  类型: 索引列表 (长度: {idx_list.numel():,})")
+        # 标签分布（在该子集内）
+        sub_labels = y[idx_list]
+        su, sc = torch.unique(sub_labels, return_counts=True)
+        print(f"  标签分布:")
+        for u, c in zip(su.tolist(), sc.tolist()):
+            pct = c / idx_list.numel() * 100 if idx_list.numel() > 0 else 0.0
+            print(f"    类别 {int(u)}: {c:,} 个 ({pct:.2f}%)")
+
+    report_split(getattr(data, 'train_mask', None), 'train_mask')
+    report_split(getattr(data, 'val_mask', None), 'val_mask')
+    report_split(getattr(data, 'test_mask', None), 'test_mask')

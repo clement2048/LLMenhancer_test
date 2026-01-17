@@ -1,5 +1,6 @@
 import torch
 from torch_geometric.data import Data
+import numpy as np
 
 torch.serialization.add_safe_globals([Data])
 obj = torch.load("dataset/DgraphFin/processed/data.pt", map_location="cpu", weights_only=False)
@@ -72,3 +73,36 @@ print(f"  最小值: {data.x.min():.4f}")
 print(f"  最大值: {data.x.max():.4f}")
 print(f"  平均值: {data.x.mean():.4f}")
 print(f"  标准差: {data.x.std():.4f}")
+
+
+
+# 分析npz文件内容函数
+def analyze_npz(npz_data):
+    # 分析每个键的信息
+    for key in npz_data.files:
+        data = npz_data[key]
+        print(f"\n【{key}】")
+        print(f"  形状: {data.shape}")
+        print(f"  数据类型: {data.dtype}")
+        if key == 'x':  # 节点特征信息
+            print(f"  节点数: {data.shape[0]}")
+            print(f"  特征维度: {data.shape[1]}")
+        elif key == 'edge_index':
+            print(f"  说明: 边索引")
+            print(f"  边数: {data.shape[0] if data.shape[0] < data.shape[1] else data.shape[1]}")
+        elif key == 'y':
+            unique_labels, counts = np.unique(data, return_counts=True)
+            print(f"  类别数: {len(unique_labels)}")
+            print(f"  标签分布:")
+            for label, count in zip(unique_labels, counts):
+                percentage = count / len(data) * 100
+                print(f"    类别 {label}: {count:,} 个 ({percentage:.2f}%)")
+        elif key in ['train_mask', 'train', 'val_mask', 'val', 'valid_mask', 'test_mask', 'test']:
+            print(f"  说明: 数据集掩码")
+            if data.dtype == bool or data.dtype == np.bool_:
+                print(f"  True 数量: {data.sum():,}")
+                print(f"  占比: {data.sum() / len(data) * 100:.2f}%")
+            else:
+                print(f"  唯一值: {np.unique(data)}")
+        else:
+            print(f"  说明: 未知键，需进一步分析")
