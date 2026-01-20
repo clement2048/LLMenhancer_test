@@ -49,12 +49,7 @@ Returns:
     enhanced_x: 增强后的特征矩阵
     enhance_indices: 被增强的节点索引
 """
-def enhance_dataset_with_llm(data, client, model='qwen-plus', num_samples=100, device='cpu', log_fn=None):
-    def log(msg):
-        if log_fn:
-            log_fn(msg)
-        else:
-            print(msg)
+def enhance_dataset_with_llm(data, client, model='qwen-plus', num_samples=100, device='cpu'):
     
     # train_mask 为索引列表
     train_indices = data.train_mask
@@ -65,7 +60,7 @@ def enhance_dataset_with_llm(data, client, model='qwen-plus', num_samples=100, d
     enhance_indices = torch.cat([pos_indices, neg_indices])
     
     llm_features = []
-    log(f"Enhancing {len(enhance_indices)} nodes with LLM...")
+    print(f"Enhancing {len(enhance_indices)} nodes with LLM...")
     
     for idx in tqdm(enhance_indices, desc="LLM Enhancement"):
         feat = llm_enhance_node(idx.item(), data.x, client, model, data.y)
@@ -81,6 +76,33 @@ def enhance_dataset_with_llm(data, client, model='qwen-plus', num_samples=100, d
     enhanced_x = torch.cat([enhanced_x, padding], dim=1)
     
     return enhanced_x, enhance_indices
+
+"""
+使用 LLM 增强数据集的全部节点
+Returns:
+    enhanced_x: 增强后的特征矩阵
+    enhance_indices: 被增强的节点索引
+"""
+def enhanced_alldata_with_llm(data, client, model='qwen-plus', device='cpu'):
+    # train_mask 为索引列表
+    train_indices = torch.where(data.train_mask)[0]
+    
+    llm_features = []
+    for idx in tqdm(train_indices, desc="LLM Enhancement"):
+        feat = llm_enhance_node(idx.item(), data.x, client, model, data.y)
+        llm_features.append(feat)
+    
+    # 拼接 LLM 特征
+    llm_features = torch.stack(llm_features).to(device)
+    enhanced_x = data.x.clone()
+    
+    # 为所有节点添加零填充的 LLM 特征维度
+    padding = torch.zeros(data.num_nodes, 3, device=device)
+    padding[train_indices] = llm_features
+    enhanced_x = torch.cat([enhanced_x, padding], dim=1)
+    
+    return enhanced_x, train_indices
+
 
 """
 针对 Dgraph 场景的多类别增强版本，按类别均衡抽样节点后生成 LLM 特征。

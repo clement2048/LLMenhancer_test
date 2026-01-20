@@ -37,6 +37,15 @@ def load_dataset(dataset_name: str, dataset_roots: dict):
     
     return ds
 
+# 加载指定的图数据集Returns:dataset: PyG 数据集对象
+def load_elliptic_dataset(dataset_name: str, dataset_roots: dict):
+    name = dataset_name.lower()
+    if name not in dataset_roots:
+        raise ValueError(f"Unknown dataset {dataset_name}, choose from {list(dataset_roots.keys())}")
+    root = dataset_roots[name]
+    ds = EllipticBitcoinDataset(root=root)
+    return ds
+
 
 
 # 确保数据上存在 train/val/test 掩码,Returns:data: 添加了掩码的 Data 对象

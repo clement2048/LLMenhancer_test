@@ -17,7 +17,8 @@ def _count_labels(labels: torch.Tensor):
 # 训练epoch
 def train_epoch(model, data, optimizer, device,
                 use_focal_loss=False, use_class_weight=False,
-                focal_alpha=0.25, focal_gamma=2.0):
+                focal_alpha=0.25, focal_gamma=2.0,
+                class_weights=None):
     model.train()
     optimizer.zero_grad()
     edge_attr = get_edge_attr(data)
@@ -36,8 +37,8 @@ def train_epoch(model, data, optimizer, device,
     train_abnormal = int(class_counts[1].item()) if class_counts.numel() > 1 else 0
 
     # 计算类别权重
-    class_weights = None
-    if use_class_weight and not use_focal_loss:
+    # class_weights 可以在外部传入
+    if class_weights is None and use_class_weight and not use_focal_loss:
         safe_counts = class_counts.clone()
         safe_counts[safe_counts == 0] = 1
         class_weights = torch.sqrt(1.0 / safe_counts.float())
@@ -83,6 +84,7 @@ def evaluate_elliptic(model, data, mask, filter_unknown=True, unknown_class=2):
     edge_attr = getattr(data, 'edge_attr', None)
     if edge_attr is not None:
         edge_attr = edge_attr.to(dtype=data.x.dtype, device=data.x.device)
+        print("Edge attributes found for evaluation.")
     out_log_prob = model(data.x, data.edge_index, edge_attr)
     out_prob = torch.exp(out_log_prob)
     if mask is None:
@@ -91,21 +93,33 @@ def evaluate_elliptic(model, data, mask, filter_unknown=True, unknown_class=2):
         idx = mask.to(data.x.device)
     
     # 过滤未知类
+    num_classes = out_prob.shape[1]
     eval_labels = data.y[idx]
     if filter_unknown:
-        valid_mask_local = eval_labels != unknown_class
-    else:
-        valid_mask_local = torch.ones_like(eval_labels, dtype=torch.bool)
-    
-    num_classes = out_prob.shape[1]
-    if num_classes == 2:
+        valid_mask_local = eval_labels != unknown_class # 过滤掉未知类
         y_score = out_prob[idx, 1][valid_mask_local].cpu().numpy()
     else:
-        y_score = out_prob[idx][valid_mask_local].cpu().numpy()
+        valid_mask_local = torch.ones_like(eval_labels, dtype=torch.bool)
+        # 如果不过滤，则保留多分类逻辑
+        if num_classes == 2:
+             y_score = out_prob[idx, 1][valid_mask_local].cpu().numpy()
+        else:
+             y_score = out_prob[idx][valid_mask_local].cpu().numpy()
     
     pred = out_log_prob[idx].argmax(dim=1)[valid_mask_local]
     y_true = eval_labels[valid_mask_local].cpu().numpy()
     y_pred = pred.cpu().numpy()
+
+
+    # num_classes = out_prob.shape[1]
+    # if num_classes == 2:
+    #     y_score = out_prob[idx, 1][valid_mask_local].cpu().numpy()
+    # else:
+    #     y_score = out_prob[idx][valid_mask_local].cpu().numpy()
+    
+    # pred = out_log_prob[idx].argmax(dim=1)[valid_mask_local]
+    # y_true = eval_labels[valid_mask_local].cpu().numpy()
+    # y_pred = pred.cpu().numpy()
 
     # 记录验证/测试集真实标签分布
     val_normal, val_abnormal = _count_labels(torch.as_tensor(y_true))
@@ -115,14 +129,19 @@ def evaluate_elliptic(model, data, mask, filter_unknown=True, unknown_class=2):
     precision_fraud = precision_score(y_true, y_pred, pos_label=1, average='binary', zero_division=0)
     recall_fraud = recall_score(y_true, y_pred, pos_label=1, average='binary', zero_division=0)
     f1_fraud = f1_score(y_true, y_pred, pos_label=1, average='binary', zero_division=0)
-    
+    print("num_classes:", num_classes)
     # AUC
+    # try:
+    #     if num_classes == 2:
+    #         auc = roc_auc_score(y_true, y_score)
+    #     else:
+    #         auc = roc_auc_score(y_true, y_score, multi_class='ovr', average='macro')
+    # except ValueError:
+    #     auc = float('nan')
     try:
-        if num_classes == 2:
-            auc = roc_auc_score(y_true, y_score)
-        else:
-            auc = roc_auc_score(y_true, y_score, multi_class='ovr', average='macro')
-    except ValueError:
+        auc = roc_auc_score(y_true, y_score)
+    except ValueError as e:
+        print(f"AUC Error: {e}") # 打印错误以便调试
         auc = float('nan')
     
     # 统计预测情况
