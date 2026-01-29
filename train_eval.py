@@ -200,7 +200,7 @@ def evaluate_elliptic(model, data, mask, filter_unknown=True, unknown_class=2):
     }
 
 # 针对多类别 Dgraph 数据的评估函数
-def evaluate_dgraph(model, data, mask):
+def evaluate_dgraph_attr(model, data, mask):
     model.eval()
     # 获取边属性
     edge_attr = getattr(data, 'edge_attr', None)
@@ -282,4 +282,83 @@ def evaluate_dgraph(model, data, mask):
         'pred_counts': pred_counts,
         'class_stats': class_stats,
         'label_counts': label_counts,
+    }
+
+
+
+
+# 针对多类别 Dgraph 数据的评估函数
+def evaluate_dgraph(model, data, mask):
+    model.eval()
+    out_log_prob = model(data.x, data.edge_index)
+    out_prob = torch.exp(out_log_prob)
+
+    idx = mask.to(data.x.device)
+
+    if idx.numel() == 0:
+        print("接收到空节点")
+
+    logits_sel = out_log_prob[idx]
+    prob_sel = out_prob[idx]
+    labels_sel = data.y[idx]
+
+    num_classes = prob_sel.shape[1]
+    pred = logits_sel.argmax(dim=1)
+
+    y_true = labels_sel.cpu().numpy()
+    y_pred = pred.cpu().numpy()
+
+    # AUC
+    try:
+        y_score = prob_sel.detach().cpu().numpy()
+        auc = roc_auc_score(y_true, y_score, multi_class='ovr', average='macro')
+    except ValueError:
+        auc = float('nan')
+
+    acc = accuracy_score(y_true, y_pred)
+    # 针对违法/欺诈类（标签=1）的一对多指标
+    y_true_illegal = (y_true == 1).astype(int)
+    y_pred_illegal = (y_pred == 1).astype(int)
+    precision_illegal = precision_score(y_true_illegal, y_pred_illegal, pos_label=1, zero_division=0)
+    recall_illegal = recall_score(y_true_illegal, y_pred_illegal, pos_label=1, zero_division=0)
+    f1_illegal = f1_score(y_true_illegal, y_pred_illegal, pos_label=1, zero_division=0)
+
+    # 每类统计
+    class_stats = {}
+    uniq = np.unique(y_true)
+    for cls in uniq:
+        cls_mask = (y_true == cls)
+        cls_total = int(cls_mask.sum())
+        cls_correct = int(((y_pred == y_true) & cls_mask).sum())
+        class_stats[int(cls)] = {
+            'total': cls_total,
+            'correct': cls_correct,
+            'wrong': cls_total - cls_correct,
+        }
+
+    pred_counts = {}
+    uniq_pred, cnt_pred = np.unique(y_pred, return_counts=True)
+    for u, c in zip(uniq_pred.tolist(), cnt_pred.tolist()):
+        pred_counts[int(u)] = int(c)
+
+    pred_label_counts = {}
+    uniq_lbl, cnt_lbl = np.unique(y_pred, return_counts=True)
+    for u, c in zip(uniq_lbl.tolist(), cnt_lbl.tolist()):
+        pred_label_counts[int(u)] = int(c)
+
+    total = len(y_true)
+    correct = int((y_pred == y_true).sum())
+
+    return {
+        'acc': acc,
+        'precision_illegal': precision_illegal,
+        'recall_illegal': recall_illegal,
+        'f1_illegal': f1_illegal,
+        'auc': auc,
+        'total': total,
+        'correct': correct,
+        'wrong':  total - correct,
+        'pred_counts': pred_counts,
+        'class_stats': class_stats,
+        'pred_label_counts': pred_label_counts,
     }

@@ -38,8 +38,8 @@ class RPRL_Substitution_Lite(nn.Module):
 
     def ode_step(self, t, h, eta, tau):
         # 演替方程: dh/dt = (eta/t)*h - (1/tau)*h
-        t_safe = max(t, 1e-4) 
-        tau_safe = tau + 1e-4
+        t_safe = max(t, 1e-4)   # 防止t为0
+        tau_safe = tau + 1e-4   # 防止tau为0
         dh_dt = (eta / t_safe) * h - (1.0 / tau_safe) * h
         return dh_dt
 
@@ -74,7 +74,9 @@ class RPRL_Substitution_Lite(nn.Module):
         out = self.classifier(h_final)
         return F.log_softmax(out, dim=1)
 
+
 # ==========================================
+
 
 def train_lite_version():
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -126,6 +128,7 @@ def train_lite_version():
         # 计算 Loss (确保只用 train_mask 里的节点)
         loss = F.nll_loss(out[train_mask], data.y[train_mask].long())
         
+
         loss.backward()
         optimizer.step()
         

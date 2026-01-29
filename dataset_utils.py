@@ -179,50 +179,145 @@ def log_dataset_info(data, dataset, log_fn=None):
 
 
 # ============ 加载已划分的数据集 ============
+# def load_npz_as_pyg(path: str, device):
+#     npz = np.load(path, allow_pickle=False)
+#     x = torch.tensor(npz['x'], dtype=torch.double, device=device)
+#     edge_index = torch.tensor(npz['edge_index'], dtype=torch.long, device=device)
+#     if edge_index.dim() != 2 or edge_index.shape[0] != 2:
+#         edge_index = edge_index.t().contiguous()
+#     y = torch.tensor(npz['y'], dtype=torch.long, device=device)
+#     if y.dim() > 1:
+#         y = y.view(-1)
+#     data = Data(x=x, edge_index=edge_index, y=y)
+
+#     # 附加边属性：优先使用 edge_attr，如果不存在则使用 edge_type 与 edge_timestamp
+#     if 'edge_attr' in npz.files:
+#         ea = npz['edge_attr']
+#         edge_attr = torch.tensor(ea, dtype=torch.double, device=device)
+#         if edge_attr.dim() == 1:
+#             edge_attr = edge_attr.view(-1, 1)
+#         data.edge_attr = edge_attr
+#     else:
+#         # 如果没有 edge_attr，则分别加载 edge_type 与 edge_timestamp
+#         if 'edge_type' in npz.files:
+#             et = npz['edge_type']
+#             edge_type = torch.tensor(et, dtype=torch.long, device=device)
+#             if edge_type.dim() == 1:
+#                 edge_type = edge_type.view(-1, 1)
+#             elif edge_type.dim() == 2 and edge_type.shape[1] == 1:
+#                 edge_type = edge_type.contiguous()
+#             data.edge_type = edge_type
+#         if 'edge_timestamp' in npz.files:
+#             ts = npz['edge_timestamp']
+#             edge_timestamp = torch.tensor(ts, dtype=torch.long, device=device)
+#             if edge_timestamp.dim() == 1:
+#                 edge_timestamp = edge_timestamp.view(-1, 1)
+#             elif edge_timestamp.dim() == 2 and edge_timestamp.shape[1] == 1:
+#                 edge_timestamp = edge_timestamp.contiguous()
+#             data.edge_timestamp = edge_timestamp
+
+#     # 加载掩码
+#     for key in ['train_mask', 'val_mask', 'test_mask']:
+#         if key in npz.files:
+#             raw = npz[key]
+#             idx = torch.tensor(raw, dtype=torch.long, device=device).view(-1)
+#             setattr(data, key, idx)
+
+#     # 检查掩码是否加载成功
+#     if hasattr(data, 'train_mask') and data.train_mask is not None:
+#         print(f"Training nodes: {len(data.train_mask):,}")
+#     if hasattr(data, 'val_mask') and data.val_mask is not None:
+#         print(f"Validation nodes: {len(data.val_mask):,}")
+#     if hasattr(data, 'test_mask') and data.test_mask is not None:
+#         print(f"Test nodes: {len(data.test_mask):,}")
+#     return data
+
+
+
 def load_npz_as_pyg(path: str, device):
+    print(f"Loading data from {path} to {device}...")
     npz = np.load(path, allow_pickle=False)
-    # 使用 float64 以保持高精度
-    x = torch.tensor(npz['x'], dtype=torch.double, device=device)
+    
+    # 1. 优化：使用 float (float32) 而非 double (float64) 以节省一半显存
+    x = torch.tensor(npz['x'], dtype=torch.float, device=device)
+    
     edge_index = torch.tensor(npz['edge_index'], dtype=torch.long, device=device)
     if edge_index.dim() != 2 or edge_index.shape[0] != 2:
         edge_index = edge_index.t().contiguous()
+        
     y = torch.tensor(npz['y'], dtype=torch.long, device=device)
     if y.dim() > 1:
         y = y.view(-1)
+        
     data = Data(x=x, edge_index=edge_index, y=y)
 
-    # 附加边属性：优先使用 edge_attr，如果不存在则使用 edge_type 与 edge_timestamp
+    # 2. 关键修改：加载节点时间属性 (用于物理模型)
+    # 优先加载归一化后的时间，如果没有则加载原始时间戳
+    if 'node_time_norm' in npz.files:
+        print("Found 'node_time_norm', loading as data.node_time...")
+        # 确保形状是 [N, 1] 以便后续计算
+        nt = torch.tensor(npz['node_time_norm'], dtype=torch.float, device=device)
+        data.node_time = nt.view(-1, 1)
+        
+    elif 'node_timestamp' in npz.files:
+        print("Found 'node_timestamp' (un-normalized)...")
+        nt = torch.tensor(npz['node_timestamp'], dtype=torch.float, device=device)
+        # 如果没有归一化，建议在这里做个简单的处理，或者后续在模型里处理
+        # 这里为了安全，先加载进去
+        data.node_timestamp = nt.view(-1, 1)
+        # 简单的自动归一化兜底
+        t_min = nt.min()
+        t_max = nt.max()
+        data.node_time = (nt - t_min) / (t_max - t_min + 1e-5) + 1.0
+        data.node_time = data.node_time.view(-1, 1)
+
+    # 3. 边属性加载 (优化为 float32)
     if 'edge_attr' in npz.files:
         ea = npz['edge_attr']
-        edge_attr = torch.tensor(ea, dtype=torch.double, device=device)
+        edge_attr = torch.tensor(ea, dtype=torch.float, device=device) # float32
         if edge_attr.dim() == 1:
             edge_attr = edge_attr.view(-1, 1)
         data.edge_attr = edge_attr
     else:
-        # 如果没有 edge_attr，则分别加载 edge_type 与 edge_timestamp
         if 'edge_type' in npz.files:
             et = npz['edge_type']
             edge_type = torch.tensor(et, dtype=torch.long, device=device)
             if edge_type.dim() == 1:
                 edge_type = edge_type.view(-1, 1)
-            elif edge_type.dim() == 2 and edge_type.shape[1] == 1:
-                edge_type = edge_type.contiguous()
             data.edge_type = edge_type
+            
         if 'edge_timestamp' in npz.files:
             ts = npz['edge_timestamp']
             edge_timestamp = torch.tensor(ts, dtype=torch.long, device=device)
             if edge_timestamp.dim() == 1:
                 edge_timestamp = edge_timestamp.view(-1, 1)
-            elif edge_timestamp.dim() == 2 and edge_timestamp.shape[1] == 1:
-                edge_timestamp = edge_timestamp.contiguous()
             data.edge_timestamp = edge_timestamp
 
-    # 加载掩码
+    # 4. 加载掩码 (兼容索引数组和布尔掩码)
     for key in ['train_mask', 'val_mask', 'test_mask']:
         if key in npz.files:
             raw = npz[key]
-            idx = torch.tensor(raw, dtype=torch.long, device=device).view(-1)
-            setattr(data, key, idx)
+            # 简单判断：如果是 bool 类型，直接加载；如果是 int/long，视为索引
+            if raw.dtype == bool or raw.dtype == np.bool_:
+                print("检测到掩码为布尔类型，加载为布尔掩码。")
+                mask = torch.tensor(raw, dtype=torch.bool, device=device)
+                setattr(data, key, mask)
+            else:
+                # 索引转掩码 (为了 PyG 标准化) 或 保持索引 (NeighborLoader 更喜欢索引)
+                # 你的代码后续使用的是 NeighborLoader 接受 input_nodes，所以保持索引是没问题的
+                # 但为了 data.train_mask 的通用性，通常建议转为 mask，或者明确这是一个 idx
+                print("检测到掩码为索引类型，加载为索引列表。")
+                idx = torch.tensor(raw, dtype=torch.long, device=device).view(-1)
+                setattr(data, key, idx)
+
+    # 打印统计
+    if hasattr(data, 'train_mask'):
+        print(f"Training nodes: {len(data.train_mask):,}")
+    if hasattr(data, 'val_mask'):
+        print(f"Validation nodes: {len(data.val_mask):,}")
+    if hasattr(data, 'test_mask'):
+        print(f"Test nodes: {len(data.test_mask):,}")
+        
     return data
 
 

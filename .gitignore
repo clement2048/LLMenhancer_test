@@ -1,7 +1,7 @@
 # ===== 数据集（不要进 Git）=====
 dataset/
 logs/
-
+experiment_results/
 
 # ===== PyTorch / GNN 中间数据 =====
 *.pt
